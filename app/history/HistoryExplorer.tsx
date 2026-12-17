@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
-import { BookOpen, ChevronLeft, ChevronRight, FileText, Search, X } from "lucide-react";
+import { BookOpen, ChevronDown, FileText, House, List, Search, X } from "lucide-react";
 import { eras, eraFor, milestones, searchHistory, type Milestone } from "../../content/history";
 import { EraDiagram } from "./EraDiagram";
 
@@ -20,134 +20,191 @@ function listenToLocation(update: () => void) {
 const getHash = () => window.location.hash.slice(1);
 const getServerHash = () => "";
 const accent = (color: string) => ({ "--era": color }) as CSSProperties;
+const compact = () => window.matchMedia("(max-width: 760px)").matches;
+function listenToWidth(update: () => void) {
+  const media = window.matchMedia("(max-width: 760px)");
+  media.addEventListener("change", update);
+  return () => media.removeEventListener("change", update);
+}
+
+function EventLinks({ entries, active, follow }: {
+  entries: Milestone[];
+  active?: Milestone;
+  follow: () => void;
+}) {
+  return <div className="event-rail">
+    {entries.map(entry =>
+      <a href={`#${entry.id}`} key={entry.id} aria-current={entry === active ? "step" : undefined}
+        onClick={follow}>
+        <i /><time>{entry.year}</time><span>{entry.name}</span>
+      </a>
+    )}
+  </div>;
+}
 
 export function HistoryExplorer() {
   const hash = useSyncExternalStore(listenToLocation, getHash, getServerHash);
+  const mobile = useSyncExternalStore(listenToWidth, compact, () => false);
   const [query, setQuery] = useState("");
-  const listRef = useRef<HTMLDivElement>(null);
+  const [preview, setPreview] = useState(false);
+  const [openEra, setOpenEra] = useState<number | null>();
+  const listRef = useRef<HTMLElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const readingRef = useRef<HTMLElement>(null);
+  const drawer = useRef<HTMLDialogElement>(null);
   const searching = Boolean(query.trim());
-  const sequence = searching ? searchHistory(query) : milestones;
-  const active = sequence.find(item => item.id === hash) ?? sequence[0];
+  const matches = searching ? searchHistory(query) : [];
+  const hit = (!preview && matches.find(item => item.id === hash)) || matches[0];
+  // Browsing the phone drawer must not change the story underneath it.
+  const inResults = searching && !mobile;
+  const sequence = inResults ? matches : milestones;
+  const active = inResults ? hit : milestones.find(item => item.id === hash) ?? milestones[0];
   const index = sequence.indexOf(active);
-  const chapter = active ? chapters.find(c => c.events.includes(active))! : null;
-  const entries = searching ? sequence : chapter?.events ?? [];
+  const chapter = active && chapters.find(c => c.events.includes(active));
+
+  function showDirectory(focusSearch: boolean) {
+    const dialog = drawer.current;
+    if (dialog && !dialog.open) dialog.showModal();
+    if (focusSearch) inputRef.current?.focus();
+    revealCurrent();
+  }
 
   useEffect(() => {
-    if (hash === "search") inputRef.current?.focus();
-  }, [hash]);
+    if (hash === "search" && compact() === mobile) showDirectory(true);
+  }, [hash, mobile]);
 
-  // Only move the event rail, not the whole page, when following a deep link.
-  useEffect(() => {
+  function revealCurrent() {
     const list = listRef.current;
-    const current = list?.querySelector<HTMLElement>('[aria-current="step"]');
-    if (!list || !current) return;
+    if (!list?.clientHeight) return;
+    const group = list.querySelector<HTMLElement>('[aria-expanded="true"]')?.parentElement;
+    const current = group && group.offsetHeight <= list.clientHeight
+      ? group
+      : list.querySelector<HTMLElement>('[aria-current="step"]') ?? group?.firstElementChild;
+    if (!current) return;
     const box = list.getBoundingClientRect();
     const row = current.getBoundingClientRect();
-    if (row.left < box.left || row.right > box.right) {
-      list.scrollLeft += row.left - box.left - (box.width - row.width) / 2;
-    }
     if (row.top < box.top || row.bottom > box.bottom) {
-      list.scrollTop += row.top - box.top - (box.height - row.height) / 2;
-    }
-  }, [active, searching, query]);
-
-  function revealReading() {
-    const reading = readingRef.current;
-    if (reading && reading.getBoundingClientRect().top < -12) {
-      reading.scrollIntoView({ block: "start" });
+      list.scrollTop += row.top < box.top ? row.top - box.top : row.bottom - box.bottom;
     }
   }
 
-  const resetSearch = () => {
+  useEffect(() => {
+    if (searching && preview && listRef.current) listRef.current.scrollTop = 0;
+    revealCurrent();
+  }, [active, searching, preview, openEra, mobile, query]);
+
+  function readStory() {
+    drawer.current?.close();
+    setPreview(false);
+    setOpenEra(undefined);
+    if (mobile) setQuery("");
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
+
+  function resetSearch() {
     setQuery("");
+    setOpenEra(undefined);
     inputRef.current?.focus();
-  };
+  }
 
-  return <main className="history-page">
-    <header className="history-header">
-      <div className="history-width">
-        <a className="brand" href="/"><span className="brand-mark"><i /><b /></span>AI WORLD MAP</a>
-        <nav aria-label="网站导航">
-          <a href="/">首页</a>
-          <a href="/history" aria-current="page">AI 发展历史</a>
-          <a href="/concepts">核心术语</a>
-        </nav>
-      </div>
-    </header>
-
-    <div className="history-width">
-      <section className="history-mast">
-        <div>
-          <p className="history-kicker">HISTORY OF AI <span /> {eras[0].start} — {lastYear}</p>
-          <h1>AI 发展历史</h1>
-        </div>
-        <div className="history-find" role="search">
-          <Search size={19} strokeWidth={1.65} aria-hidden="true" />
-          <input ref={inputRef} value={query} onChange={e => setQuery(e.target.value)}
-            onKeyDown={e => {
-              if (e.key === "Escape") resetSearch();
-              if (e.key === "Enter" && active) {
-                window.location.hash = active.id;
-                e.currentTarget.blur();
-                readingRef.current?.scrollIntoView({ block: "start" });
-              }
-            }}
-            placeholder="搜索年份、事件或关键词" aria-label="搜索全部历史事件" />
-          {query && <button type="button" aria-label="清空搜索" onClick={resetSearch}><X size={18} /></button>}
-        </div>
-      </section>
-
-      <nav className="era-track" aria-label="按阶段浏览">
-        {chapters.map((c, i) => <a key={c.start} style={accent(c.color)}
-          href={`#${c.events[0].id}`} aria-current={chapter === c && !searching ? "true" : undefined}
-          onClick={() => setQuery("")}>
-          <EraDiagram index={i} />
-          <span className="era-axis"><i /></span>
-          <span className="era-years">{c.start} – {c.end}</span>
-          <strong>{c.title}</strong>
-        </a>)}
-      </nav>
-
-      {chapter && active ? <section className="history-reading" ref={readingRef} style={accent(chapter.color)}>
-        <div className="history-index">
-          <div className="index-heading">
-            <h2 aria-live="polite">{searching ? "搜索结果" : chapter.title}</h2>
-            <span>{entries.length} 个事件</span>
-            {searching && <button type="button" onClick={resetSearch}>清除</button>}
-          </div>
-          {!searching && <p className="era-intro">{chapter.intro}</p>}
-          <div className="event-rail" ref={listRef} role="navigation" aria-label="历史事件">
-            {entries.map(entry =>
-              <a href={`#${entry.id}`} key={entry.id} aria-current={entry === active ? "step" : undefined}
-                onClick={revealReading}>
-                <time>{entry.year}</time><i /><span>{entry.name}</span>
-              </a>
-            )}
-          </div>
-        </div>
-        <div className="history-paper">
-          <EventStory key={active.id} event={active} followRelation={() => {
-            setQuery("");
-            revealReading();
-          }} />
-          <nav className="event-pager" aria-label={searching ? "浏览搜索结果" : "按时间顺序浏览"}>
-            {index > 0 ? <a href={`#${sequence[index-1].id}`} onClick={revealReading} title={sequence[index-1].name}>
-              <ChevronLeft size={16} /> 上一事件
-            </a> : <span />}
-            <span>{index + 1} / {sequence.length}</span>
-            {index < sequence.length - 1 ? <a href={`#${sequence[index+1].id}`} onClick={revealReading} title={sequence[index+1].name}>
-              下一事件 <ChevronRight size={16} />
-            </a> : <a href={`#${sequence[0].id}`} onClick={revealReading}>回到开头</a>}
-          </nav>
-        </div>
-      </section> : <section className="history-empty" role="status">
-        <h2>没有匹配的历史事件</h2>
-        <p>可以试试「2017」「神经网络」或「智能体」。</p>
-        <button type="button" onClick={resetSearch}>清空搜索</button>
-      </section>}
+  const directory = <aside className="history-index" aria-label="历史目录">
+    <div className="index-top">
+      <a className="brand" href="/"><span className="brand-mark"><i /><b /></span>AI WORLD MAP</a>
+      {mobile && <button type="button" aria-label="关闭目录" onClick={() => drawer.current?.close()}><X size={21} /></button>}
     </div>
+    <div className="index-title">
+      <h1>AI 发展历史</h1>
+      <span>{eras[0].start} — {lastYear}</span>
+    </div>
+    <div className="history-find" role="search">
+      <Search size={18} strokeWidth={1.65} aria-hidden="true" />
+      <input ref={inputRef} value={query} onChange={e => {
+        setQuery(e.target.value);
+        setPreview(true);
+        setOpenEra(undefined);
+        if (!mobile) window.scrollTo({ top: 0, behavior: "instant" });
+      }}
+        onKeyDown={e => {
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === "Escape" && query) {
+            e.preventDefault();
+            resetSearch();
+          }
+          const target = searching ? hit : active;
+          if (e.key === "Enter" && target) {
+            window.location.hash = target.id;
+            e.currentTarget.blur();
+            readStory();
+          }
+        }}
+        placeholder="搜索年份、事件或关键词" aria-label="搜索全部历史事件" />
+      {query && <button type="button" aria-label="清空搜索" onClick={resetSearch}><X size={17} /></button>}
+    </div>
+    <nav className="history-contents" ref={listRef} aria-label={searching ? "搜索结果" : "按阶段浏览"}>
+      {searching ? <div style={accent(hit ? eraFor(hit).color : eras[0].color)}>
+        <p className="result-count" role="status">{matches.length ? `找到 ${matches.length} 个事件` : "没有匹配的历史事件"}</p>
+        <EventLinks entries={matches} active={hit} follow={readStory} />
+        {!matches.length && <button className="reset-query" type="button" onClick={resetSearch}>清空搜索，查看全部</button>}
+      </div> : chapters.map((c, i) => {
+        const expanded = openEra === undefined ? c === chapter : openEra === c.start;
+        return <div key={c.start} className="history-chapter" style={accent(c.color)}>
+          <button type="button" className="era-label" aria-expanded={expanded}
+            aria-controls={`era-${c.start}`} onClick={() => {
+              if (expanded) setOpenEra(null);
+              else if (chapter === c) setOpenEra(undefined);
+              else if (mobile) setOpenEra(c.start);
+              else {
+                setOpenEra(undefined);
+                window.location.hash = c.events[0].id;
+                window.scrollTo({ top: 0, behavior: "instant" });
+              }
+            }}>
+            <EraDiagram index={i} />
+            <span><strong>{c.title}</strong><small>{c.start} – {c.end}</small></span>
+            <ChevronDown size={16} strokeWidth={1.6} aria-hidden="true" />
+          </button>
+          <div hidden={!expanded} id={`era-${c.start}`}>
+            <EventLinks entries={c.events} active={active} follow={readStory} />
+          </div>
+        </div>;
+      })}
+    </nav>
+    <nav className="index-footer" aria-label="网站导航">
+      <a href="/"><House size={16} />首页</a>
+      <a href="/concepts"><BookOpen size={16} />核心术语</a>
+    </nav>
+  </aside>;
+
+  const prev = sequence[index - 1];
+  const next = sequence[index + 1];
+  return <main className="history-page">
+    <header className="mobile-history">
+      <button type="button" onClick={() => showDirectory(false)} aria-haspopup="dialog"><List size={20} />目录</button>
+      <span>AI 发展历史</span>
+      <button type="button" onClick={() => showDirectory(true)} aria-label="搜索历史事件" aria-haspopup="dialog"><Search size={20} /></button>
+    </header>
+    {mobile ? <dialog className="history-drawer" ref={drawer} aria-label="AI 发展历史目录"
+      onClose={() => { setOpenEra(undefined); setQuery(""); }}
+      onClick={e => { if (e.target === e.currentTarget) drawer.current?.close(); }}>
+      {directory}
+    </dialog> : directory}
+    {chapter && active ? <div className="history-paper" style={accent(chapter.color)}>
+      <EventStory key={active.id} event={active} followRelation={() => {
+        setQuery("");
+        readStory();
+      }} />
+      <nav className="event-pager" aria-label={inResults ? "浏览搜索结果" : "按时间顺序浏览"}>
+        {prev ? <a href={`#${prev.id}`} onClick={readStory}>
+          <span>{inResults ? "上一条结果" : "上一事件"}</span>{prev.name}
+        </a> : <span />}
+        {next ? <a href={`#${next.id}`} onClick={readStory}>
+          <span>{inResults ? "下一条结果" : "下一事件"}</span>{next.name}
+        </a> : <a href={`#${sequence[0].id}`} onClick={readStory}><span>回到开头</span>{sequence[0].name}</a>}
+      </nav>
+    </div> : <section className="history-empty">
+      <h2>没有匹配的历史事件</h2>
+      <p>可以试试「2017」「神经网络」或「智能体」。</p>
+      <button type="button" onClick={resetSearch}>返回时间线</button>
+    </section>}
   </main>;
 }
 
@@ -155,11 +212,15 @@ function EventStory({ event, followRelation }: { event: Milestone; followRelatio
   const related = milestones.find(item => item.id === event.related)!;
   return <article className="event-story" aria-labelledby="event-question">
     <div className="event-heading" aria-live="polite" aria-atomic="true">
-      <p><time>{event.year}</time><span />{event.name}</p>
+      <div className="event-meta">
+        <time>{event.year}</time><i />{event.name}
+        <span>{milestones.indexOf(event) + 1} / {milestones.length}</span>
+      </div>
       <h2 id="event-question">{event.question}</h2>
     </div>
-    <p>{event.story}</p>
-    <p>{event.impact}</p>
+    {event.story.map(paragraph => <p key={paragraph}>{paragraph}</p>)}
+    <h3>{event.turn}</h3>
+    {event.impact.map(paragraph => <p key={paragraph}>{paragraph}</p>)}
     <div className="event-sources">
       <a href={event.source[1]} target="_blank" rel="noopener noreferrer">
         <FileText size={16} aria-hidden="true" />{event.source[0]}

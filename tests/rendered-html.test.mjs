@@ -38,6 +38,17 @@ test("history renders an article and all era entrances on first load", async () 
   assert.match(history, /<h1>AI 发展历史<\/h1>/);
   assert.ok(history.includes(milestones[0].question));
   assert.ok(history.includes(milestones[0].source[1]));
+  const sidebar = history.match(/<aside\b[^>]*>[\s\S]*?<\/aside>/)?.[0] ?? "";
+  assert.match(sidebar, /搜索全部历史事件/);
+  assert.match(sidebar, /网站导航/);
+  assert.equal((sidebar.match(/aria-expanded="true"/g) ?? []).length, 1);
+  assert.equal((sidebar.match(/aria-expanded="false"/g) ?? []).length, eras.length - 1);
+  for (const event of milestones) assert.ok(sidebar.includes('href="#' + event.id + '"'), event.name);
+  const article = history.match(/<article\b[^>]*>[\s\S]*?<\/article>/)?.[0] ?? "";
+  const firstStory = milestones[0];
+  for (const section of [...firstStory.story, firstStory.turn, ...firstStory.impact]) {
+    assert.ok(article.includes(section));
+  }
   for (const era of eras) {
     const first = milestones.find(event => eraFor(event) === era);
     assert.ok(first);
@@ -52,7 +63,9 @@ test("dates, sources, identifiers and related stories stay consistent", () => {
   for (const [i, event] of milestones.entries()) {
     assert.match(event.id, /^[a-z0-9-]+$/);
     assert.ok(!i || milestones[i-1].year <= event.year);
-    assert.ok(event.question && event.story && event.impact && event.source[0]);
+    assert.ok(event.question && event.turn && event.source[0]);
+    assert.ok(event.story.length >= 2 && event.impact.length >= 1);
+    assert.ok([...event.story, ...event.impact].every(p => typeof p === "string" && p.trim()));
     assert.equal(new URL(event.source[1]).protocol, "https:");
     assert.ok(ids.has(event.related));
     assert.notEqual(event.related, event.id);
@@ -66,6 +79,9 @@ test("search prefers names over mentions and accepts aliases and Chinese year no
   assert.deepEqual(searchHistory("２０２２年").map(m => m.id), ["react", "chatgpt"]);
   assert.equal(searchHistory("李飞飞")[0].id, "imagenet");
   assert.equal(searchHistory("LSTM")[0].id, "lstm");
+  assert.equal(searchHistory("塑料椅")[0].id, "dartmouth");
+  assert.equal(searchHistory("各自追查")[0].id, "agent-teams");
+  assert.equal(searchHistory("一张图里")[0].id, "attention");
   assert.deepEqual(searchHistory("找不到的检索词"), []);
   assert.deepEqual(searchHistory(""), milestones);
 });
