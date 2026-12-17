@@ -14,13 +14,23 @@ const portals = [
   { title: "核心术语", meta: "Concepts", icon: "concepts", tone: "orange", className: "portal-concepts" },
 ] as const;
 
+const nodeHistory: Record<string, string> = {
+  "Neural Network": "perceptron", "Deep Learning": "alexnet", Attention: "attention",
+  LLM: "gpt-3", GPT: "gpt", RAG: "rag", Agent: "react", Multimodal: "gpt-4o",
+};
+
 export default function Home() {
   const [selected, setSelected] = useState<KnowledgeItem | null>(null);
   const [section, setSection] = useState<string | null>(null);
+  function navigate(name: string) {
+    if (name === "AI发展历史") window.location.assign("/history");
+    else if (name === "核心术语") window.location.assign("/concepts");
+    else setSection(name);
+  }
 
   return (
     <main className="museum-shell">
-      <Navigation onNavigate={setSection} />
+      <Navigation onNavigate={navigate} />
       <section className="hero" id="home">
         <div className="ambient ambient-one" />
         <div className="ambient ambient-two" />
@@ -38,7 +48,7 @@ export default function Home() {
           <div className="orbit orbit-b" />
           <AIWorldGlobe onSelect={setSelected} />
           {portals.map((portal) => (
-            <ExplorePortal key={portal.title} {...portal} onOpen={() => portal.title === "核心术语" ? window.location.assign("/concepts") : setSection(portal.title)} />
+            <ExplorePortal key={portal.title} {...portal} onOpen={() => navigate(portal.title)} />
           ))}
         </div>
 
@@ -63,6 +73,8 @@ export default function Home() {
             <p>{selected.description}</p>
             {selected.name === "Transformer" ? (
               <a className="detail-link" href="/concepts/transformer">进入节点 <span>↗</span></a>
+            ) : nodeHistory[selected.name] ? (
+              <a className="detail-link" href={`/history#${nodeHistory[selected.name]}`}>查看历史事件</a>
             ) : (
               <button className="detail-link" onClick={() => setSection(selected.name)}>进入节点 <span>↗</span></button>
             )}

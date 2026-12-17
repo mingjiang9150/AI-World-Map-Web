@@ -1,91 +1,71 @@
 import assert from "node:assert/strict";
-import { access, readFile, readdir } from "node:fs/promises";
 import test from "node:test";
+import { readFile } from "node:fs/promises";
+import { stripTypeScriptTypes } from "node:module";
+import worker from "../dist/server/index.js";
 
-const developmentPreviewMeta =
-  /<meta(?=[^>]*\bname=["']codex-preview["'])(?=[^>]*\bcontent=["']development["'])[^>]*>/i;
-const templateRoot = new URL("../", import.meta.url);
-const previewRoot = new URL("../app/_sites-preview/", import.meta.url);
+// Node 22.13 supports stripTypeScriptTypes but may still require a flag to import .ts.
+const data = await readFile(new URL("../content/history.ts", import.meta.url), "utf8");
+const { eras, milestones, eraFor, searchHistory } = await import(
+  "data:text/javascript;base64," + Buffer.from(stripTypeScriptTypes(data)).toString("base64")
+);
+const ids = new Set(milestones.map(m => m.id));
 
-async function render() {
-  const workerUrl = new URL("../dist/server/index.js", import.meta.url);
-  workerUrl.searchParams.set("test", `${process.pid}-${Date.now()}`);
-  const { default: worker } = await import(workerUrl.href);
-
-  return worker.fetch(
-    new Request("http://localhost/", {
-      headers: { accept: "text/html" },
-    }),
-    {
-      ASSETS: {
-        fetch: async () => new Response("Not found", { status: 404 }),
-      },
-    },
-    {
-      waitUntil() {},
-      passThroughOnException() {},
-    },
+async function render(path) {
+  const response = await worker.fetch(
+    new Request("https://example.org" + path, { headers: { accept: "text/html" } }),
+    { ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) } },
+    { waitUntil() {}, passThroughOnException() {} },
   );
-}
-
-test("server-renders the starter loading skeleton", async () => {
-  const response = await render();
   assert.equal(response.status, 200);
   assert.match(response.headers.get("content-type") ?? "", /^text\/html\b/i);
+  return (await response.text()).replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "");
+}
 
-  const html = await response.text();
-  assert.match(html, developmentPreviewMeta);
-  assert.match(html, /<title>Your site is taking shape<\/title>/i);
-  assert.match(html, /Building your site/);
-  assert.match(html, /Your site is taking shape/);
-  assert.match(
-    html,
-    /Your first version will appear here automatically when it’s ready\./,
-  );
-  assert.doesNotMatch(html, /Codex/);
-  assert.match(html, /react-loading-skeleton/);
-  assert.match(html, /role="status"/);
+test("home timeline and Transformer article link to existing milestones", async () => {
+  const home = await render("/");
+  assert.match(home, /href="\/history"/);
+  assert.match(home, /href="\/history#search"/);
+  const links = [...home.matchAll(/href="\/history#([^"]+)"/g)].map(m => m[1]).filter(id => id !== "search");
+  assert.deepEqual(links, ["dartmouth", "alexnet", "transformer", "chatgpt", "agent-teams"]);
+  for (const id of links) assert.ok(ids.has(id), id);
+  assert.match(await render("/concepts/transformer"), /href="\/history#transformer"/);
 });
 
-test("keeps the loading skeleton scoped and disposable", async () => {
-  const [preview, css, page, layout, packageJson, files] = await Promise.all([
-    readFile(new URL("SkeletonPreview.tsx", previewRoot), "utf8"),
-    readFile(new URL("preview.css", previewRoot), "utf8"),
-    readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
-    readFile(new URL("../app/layout.tsx", import.meta.url), "utf8"),
-    readFile(new URL("../package.json", import.meta.url), "utf8"),
-    readdir(previewRoot),
-  ]);
+test("history renders an article and all era entrances on first load", async () => {
+  const history = await render("/history");
+  assert.match(history, /<title>AI 发展历史 · AI World Map<\/title>/);
+  assert.match(history, /<h1>AI 发展历史<\/h1>/);
+  assert.ok(history.includes(milestones[0].question));
+  assert.ok(history.includes(milestones[0].source[1]));
+  for (const era of eras) {
+    const first = milestones.find(event => eraFor(event) === era);
+    assert.ok(first);
+    assert.ok(history.includes(era.title));
+    assert.ok(history.includes('href="#' + first.id + '"'));
+  }
+});
 
-  assert.deepEqual(files.sort(), ["SkeletonPreview.tsx", "preview.css"]);
-  assert.match(preview, /from "react-loading-skeleton"/);
-  assert.match(preview, /baseColor="#eceae7"/);
-  assert.match(preview, /highlightColor="#f9f8f6"/);
-  assert.match(preview, /duration=\{2\.8\}/);
-  assert.match(preview, /sites-skeleton-search-placeholder/);
-  assert.match(packageJson, /"react-loading-skeleton": "3\.5\.0"/);
+test("dates, sources, identifiers and related stories stay consistent", () => {
+  assert.equal(ids.size, milestones.length);
+  assert.equal(eras[0].start, milestones[0].year);
+  for (const [i, event] of milestones.entries()) {
+    assert.match(event.id, /^[a-z0-9-]+$/);
+    assert.ok(!i || milestones[i-1].year <= event.year);
+    assert.ok(event.question && event.story && event.impact && event.source[0]);
+    assert.equal(new URL(event.source[1]).protocol, "https:");
+    assert.ok(ids.has(event.related));
+    assert.notEqual(event.related, event.id);
+    assert.ok(searchHistory(event.name).includes(event));
+  }
+});
 
-  const shellIndex = preview.indexOf('className="sites-skeleton-shell"');
-  const statusIndex = preview.indexOf('className="sites-skeleton-status"');
-  assert.ok(shellIndex >= 0 && statusIndex > shellIndex);
-  assert.match(css, /position:\s*fixed/);
-  assert.match(css, /inset:\s*0/);
-  assert.match(css, /opacity:\s*0\.52/);
-  assert.match(css, /prefers-reduced-motion:\s*reduce/);
-  assert.doesNotMatch(css, /#020617|canvas|pets|progress/i);
-  assert.doesNotMatch(
-    preview,
-    /loading-spinner|status-mark|status-progress|canvas|cookie|random/i,
-  );
-
-  assert.match(page, /export const metadata:\s*Metadata/);
-  assert.match(page, /"codex-preview": "development"/);
-  assert.match(page, /<SkeletonPreview \/>/);
-  assert.match(layout, /title:\s*"Starter Project"/);
-  assert.doesNotMatch(layout, /codex-preview|_sites-preview|themeColor|\bViewport\b/);
-  assert.doesNotMatch(css, /(^|\s)(html|body)\s*\{/m);
-
-  await assert.rejects(
-    access(new URL("public/_sites-preview", templateRoot)),
-  );
+test("search prefers names over mentions and accepts aliases and Chinese year notation", () => {
+  assert.equal(searchHistory(" transformer ")[0].id, "transformer");
+  assert.equal(searchHistory("gpt3")[0].id, "gpt-3");
+  assert.deepEqual(searchHistory("２０２２年").map(m => m.id), ["react", "chatgpt"]);
+  assert.equal(searchHistory("李飞飞")[0].id, "imagenet");
+  assert.equal(searchHistory("LSTM")[0].id, "lstm");
+  assert.deepEqual(searchHistory("找不到的检索词"), []);
+  assert.deepEqual(searchHistory(""), milestones);
 });

@@ -59,6 +59,7 @@ export default function TransformerPage() {
         <section className="concept-section history-section" id="history">
           <header><p>04 · CHRONOLOGY</p><h2>历史坐标</h2></header>
           <div className="concept-history">{concept.history.map((item) => <div key={item.year}><b>{item.year}</b><i /><h3>{item.event}</h3><p>{item.detail}</p></div>)}</div>
+          <a className="history-text-link" href="/history#transformer">在 AI 发展时间线中查看 Transformer</a>
         </section>
 
         <section className="concept-section relation-section" id="connections">
